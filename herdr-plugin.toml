@@ -21,14 +21,18 @@ platforms = ["linux", "macos", "windows"]
 [[panes]]
 id = "panel"
 title = "Agent Sessions"
-placement = "split"
+placement = "popup"
+width = "80%"
+height = "85%"
 platforms = ["linux", "macos"]
 command = ["node", "panel.js"]
 
 [[panes]]
 id = "panel-windows"
 title = "Agent Sessions"
-placement = "split"
+placement = "popup"
+width = "80%"
+height = "85%"
 platforms = ["windows"]
 command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "run.ps1", "panel.js"]
 

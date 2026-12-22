@@ -20,6 +20,13 @@ const HERDR = process.env.HERDR_BIN_PATH || "herdr";
 const PLATFORM = process.platform;
 const PER_AGENT_LIMIT = 300;
 
+// Only list sessions touched within this many days (HERDR_SESSIONS_DAYS overrides).
+const RECENT_DAYS = (() => {
+  const v = Number(process.env.HERDR_SESSIONS_DAYS);
+  return Number.isFinite(v) && v > 0 ? v : 7;
+})();
+const RECENT_MS = RECENT_DAYS * 24 * 60 * 60 * 1000;
+
 // Current Herdr workspace cwd, from the plugin context Herdr injects into panes.
 function parseWorkspaceCwd() {
   try {
@@ -519,6 +526,8 @@ async function runTUI(sessions) {
 
   function applyFilter() {
     let list = sessions;
+    const cutoff = Date.now() - RECENT_MS;
+    list = list.filter((s) => s.mtimeMs >= cutoff);
     if (workspaceOnly) list = list.filter((s) => isInWorkspace(s.cwd));
     if (filter) {
       const q = filter.toLowerCase();
@@ -580,7 +589,9 @@ async function runTUI(sessions) {
     const onResize = () => render();
     process.stdout.on("resize", onResize);
     applyFilter();
-    statusMsg = workspaceOnly ? `workspace only: ${filtered.length} sessions (press w for all)` : "all sessions";
+    statusMsg = workspaceOnly
+      ? `workspace only: ${filtered.length} sessions · last ${RECENT_DAYS}d (w: all)`
+      : `all sessions: ${filtered.length} · last ${RECENT_DAYS}d`;
     redraw();
     const settleTimer = setTimeout(() => render(), 60);
 
@@ -604,7 +615,9 @@ async function runTUI(sessions) {
       if (k === "w") {
         if (!WORKSPACE_CWD) { statusMsg = "workspace cwd unavailable"; render(); return; }
         workspaceOnly = !workspaceOnly; applyFilter();
-        statusMsg = workspaceOnly ? `workspace only: ${filtered.length} sessions` : "all sessions";
+        statusMsg = workspaceOnly
+          ? `workspace only: ${filtered.length} sessions · last ${RECENT_DAYS}d`
+          : `all sessions: ${filtered.length} · last ${RECENT_DAYS}d`;
         render(); return;
       }
       if (k === "o") {

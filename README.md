@@ -74,6 +74,11 @@ Open the panel with the keybinding (`prefix+sa`) or:
 herdr plugin action invoke example.agent-sessions.open
 ```
 
+The panel opens as a popup (`placement = "popup"`, 80% x 85%) so titles have room.
+
+By default it lists only sessions touched in the last 7 days. Set
+`HERDR_SESSIONS_DAYS` in the environment to change the window.
+
 ## Keys
 
 | Key | Action |
@@ -81,7 +86,12 @@ herdr plugin action invoke example.agent-sessions.open
 | `↑` / `↓` or `k` / `j` | move |
 | `g` / `G` | top / bottom |
 | `enter` | resume selected session in a new right pane |
-| `/` + type | filter (backspace edits, Esc clears) |
+| `t` | resume in a new tab |
+| `/` + type | filter (matches agent, title, id, path; Esc clears) |
+| `w` | toggle workspace-cwd only / all sessions |
+| `o` | open the session's folder |
+| `f` | reveal the session file |
+| `s` | open a shell in the session's folder |
 | `r` | re-scan |
 | `q` or `Esc` | quit |
 
