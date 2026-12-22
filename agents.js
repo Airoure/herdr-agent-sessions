@@ -13,6 +13,8 @@
 
 const os = require("node:os");
 const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
+const readline = require("node:readline");
 const path = require("node:path");
 
 const home = os.homedir();
@@ -99,6 +101,7 @@ const AGENT_SOURCES = [
     extensions: [".jsonl"],
     idFromFile: (p) => p, // pi --session accepts a path-or-id; path is safest
     cwdFromFile: cwdFromJsonl,
+    titleFromFile: piTitleFromFile,
     resume: { base: "pi", form: "--session", argKind: "path", herdrKind: "pi" },
   },
   {
@@ -297,6 +300,66 @@ async function grokCwdFromFile(filePath) {
 async function grokTitleFromFile(filePath) {
   const head = await readHead(filePath, 256 * 1024);
   return findJsonField(head, ["generated_title", "session_summary", "title"]);
+}
+
+// Pi sessions are JSONL. A display name is stored in `session_info` entries
+// (set by `/name`, `--name`, or pi.setSessionName()); the last one wins. When
+// no name is stored we fall back to the first text-bearing user prompt, which
+// is what Pi's own session picker shows.
+function piUserText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    for (const part of content) {
+      if (part && typeof part === "object" && typeof part.text === "string" && part.text) {
+        return part.text;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeSessionTitle(value) {
+  if (typeof value !== "string") return null;
+  const collapsed = value.replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  return collapsed.length > 200 ? collapsed.slice(0, 200) : collapsed;
+}
+
+async function piTitleFromFile(filePath) {
+  let name = null;
+  let firstPrompt = null;
+  let rl = null;
+  try {
+    rl = readline.createInterface({
+      input: fsSync.createReadStream(filePath, { encoding: "utf8" }),
+      crlfDelay: Infinity,
+    });
+    for await (const line of rl) {
+      if (!line || line[0] !== "{") continue;
+      if (line.includes('"session_info"')) {
+        try {
+          const rec = JSON.parse(line);
+          if (rec && rec.type === "session_info" && typeof rec.name === "string" && rec.name.trim()) {
+            name = rec.name;
+          }
+        } catch {}
+      } else if (!firstPrompt && line.includes('"user"')) {
+        try {
+          const rec = JSON.parse(line);
+          const msg = rec && rec.type === "message" ? rec.message : null;
+          if (msg && msg.role === "user") {
+            const text = normalizeSessionTitle(piUserText(msg.content));
+            if (text) firstPrompt = text;
+          }
+        } catch {}
+      }
+    }
+  } catch {
+    // keep whatever we already collected
+  } finally {
+    try { rl && rl.close(); } catch {}
+  }
+  return normalizeSessionTitle(name) || firstPrompt;
 }
 
 function uuidFromFilename(filePath) {

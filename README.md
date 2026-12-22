@@ -114,7 +114,10 @@ devin, droid, kimi, hermes, opencode, copilot, antigravity. The rest fall back t
 - **opencode** (SQLite 1.17.x DB + legacy files) is discovered through its
   standard data root; custom `XDG_DATA_HOME` values must be inherited by the
   Herdr plugin process. **antigravity** (brain dirs) is not yet discovered.
-- **No title/preview/tokens** — rows show agent, recency, and cwd-or-id.
+- **Titles only where the agent stores one** — Pi titles come from the last
+  `session_info` entry (`/name`, `--name`), falling back to the first
+  text-bearing user prompt; rows without a title show agent, recency, and
+  cwd-or-id. Still no previews or token counts.
 - **No WSL fan-out**: only local `$HOME` roots (+ env overrides like
   `CODEX_HOME`,
   `PI_CODING_AGENT_DIR`, `COPILOT_HOME`, `DEVIN_HOME`, `OPENCLAW_STATE_DIR`).

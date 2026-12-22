@@ -448,9 +448,40 @@ function relTime(ms) {
   return `${mo}mo`;
 }
 
+// East Asian wide / fullwidth code points take two terminal cells.
+function charWidth(cp) {
+  return (cp >= 0x1100 && (
+    cp <= 0x115f ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  )) ? 2 : 1;
+}
+
+function displayWidth(s) {
+  let w = 0;
+  for (const ch of String(s)) w += charWidth(ch.codePointAt(0));
+  return w;
+}
+
 function truncate(s, n) {
   if (!s) return "";
-  return s.length <= n ? s : s.slice(0, Math.max(0, n - 1)) + "~";
+  const str = String(s).replace(/[\r\n\t]+/g, " ");
+  if (displayWidth(str) <= n) return str;
+  let out = "";
+  let w = 0;
+  const limit = Math.max(0, n - 1);
+  for (const ch of str) {
+    const cw = charWidth(ch.codePointAt(0));
+    if (w + cw > limit) break;
+    out += ch;
+    w += cw;
+  }
+  return out + "~";
 }
 
 const COL_AGENT = 10;
@@ -458,12 +489,12 @@ const COL_AGE = 5;
 
 function colLeft(s, n) {
   const t = truncate(String(s || ""), n);
-  return t + " ".repeat(Math.max(0, n - t.length));
+  return t + " ".repeat(Math.max(0, n - displayWidth(t)));
 }
 
 function colRight(s, n) {
   const t = truncate(String(s || ""), n);
-  return " ".repeat(Math.max(0, n - t.length)) + t;
+  return " ".repeat(Math.max(0, n - displayWidth(t))) + t;
 }
 
 async function runTUI(sessions) {
@@ -512,7 +543,7 @@ async function runTUI(sessions) {
     const gapAgeCwd = "  ";
     const prefix = "  ";
     const head =
-      prefix + colLeft("agent", COL_AGENT) + gapAgentAge + colRight("age", COL_AGE) + gapAgeCwd + "cwd";
+      prefix + colLeft("agent", COL_AGENT) + gapAgentAge + colRight("age", COL_AGE) + gapAgeCwd + "title";
     out.push("\x1b[2m" + truncate(head, cols) + "\x1b[0m");
 
     const headerLines = 2;
@@ -528,7 +559,7 @@ async function runTUI(sessions) {
         gapAgentAge +
         colRight(relTime(s.mtimeMs), COL_AGE) +
         gapAgeCwd +
-        truncate(s.cwd || s.title || s.sessionId, Math.max(8, cols - COL_AGENT - COL_AGE - 5));
+        truncate(s.title || s.cwd || s.sessionId, Math.max(8, cols - COL_AGENT - COL_AGE - 5));
       const row = (isSel ? "> " : prefix) + line;
       out.push(isSel ? "\x1b[30;47m" + truncate(row, cols) + "\x1b[0m" : truncate(row, cols));
     }
@@ -544,9 +575,14 @@ async function runTUI(sessions) {
 
   return new Promise((resolve) => {
     function redraw() { render(); }
+    // The pane can still be resizing when the first frame is drawn, so re-render
+    // on resize and once more shortly after startup.
+    const onResize = () => render();
+    process.stdout.on("resize", onResize);
     applyFilter();
     statusMsg = workspaceOnly ? `workspace only: ${filtered.length} sessions (press w for all)` : "all sessions";
     redraw();
+    const settleTimer = setTimeout(() => render(), 60);
 
     stdin.on("data", (data) => {
       const k = data.toString();
@@ -621,6 +657,8 @@ async function runTUI(sessions) {
     });
 
     function cleanup() {
+      clearTimeout(settleTimer);
+      try { process.stdout.removeListener("resize", onResize); } catch {}
       process.stdout.write(SHOW + ALT_OFF);
       try { stdin.setRawMode(false); } catch {}
       stdin.pause();
