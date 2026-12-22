@@ -14,7 +14,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const { spawnSync, spawn } = require("node:child_process");
-const { AGENT_SOURCES, resumeArgv, resumeShellCommand } = require("./agents");
+const { AGENT_SOURCES, resumeArgv, resumeShellCommand, renameSessionFile, deleteSessionFile } = require("./agents");
 
 const HERDR = process.env.HERDR_BIN_PATH || "herdr";
 const PLATFORM = process.platform;
@@ -491,6 +491,14 @@ function truncate(s, n) {
   return out + "~";
 }
 
+function rowTitle(s) {
+  return s.title || s.cwd || s.sessionId || "";
+}
+
+// Agents whose session files we know how to rewrite (Pi stores its display
+// name in `session_info` entries, the same thing `/name` writes).
+const RENAMEABLE_AGENTS = new Set(["pi"]);
+
 const COL_AGENT = 10;
 const COL_AGE = 5;
 
@@ -523,6 +531,8 @@ async function runTUI(sessions) {
   let filtered = sessions;
   let workspaceOnly = true; // default: only sessions under the current workspace cwd (press w for all)
   let statusMsg = "";
+  // Pending interaction: { kind: "rename", session, value } or { kind: "delete", session }
+  let prompt = null;
 
   function applyFilter() {
     let list = sessions;
@@ -576,8 +586,16 @@ async function runTUI(sessions) {
     while (out.length < headerLines + listRows) out.push("");
 
     // footer
-    out.push("\x1b[2m" + truncate(statusMsg || " ", cols) + "\x1b[0m");
-    out.push("\x1b[2m" + "enter resume · t new tab · / filter · w workspace · o folder · f file · r refresh · q quit" + "\x1b[0m");
+    if (prompt) {
+      const label = truncate(rowTitle(prompt.session), 40);
+      const text = prompt.kind === "rename"
+        ? `new name for "${label}": ${prompt.value}_   (enter save · esc cancel)`
+        : `delete "${label}"?  y / N   (${path.basename(prompt.session.filePath)})`;
+      out.push("\x1b[1;33m" + truncate(text, cols) + "\x1b[0m");
+    } else {
+      out.push("\x1b[2m" + truncate(statusMsg || " ", cols) + "\x1b[0m");
+    }
+    out.push("\x1b[2m" + truncate("enter resume · t new tab · / filter · n rename · d delete · w ws · o dir · f file · r refresh · q quit", cols) + "\x1b[0m");
 
     process.stdout.write(out.join("\r\n"));
   }
@@ -599,6 +617,61 @@ async function runTUI(sessions) {
       const k = data.toString();
       // Ctrl+C always quits.
       if (k === "\x03") { cleanup(); resolve(); return; }
+
+      // ---- pending rename / delete prompt ----
+      if (prompt) {
+        if (prompt.kind === "rename") {
+          if (k === "\x1b") { prompt = null; statusMsg = "rename cancelled"; render(); return; }
+          if (k === "\r" || k === "\n") {
+            // Empty input clears the stored name; Pi then shows the first prompt again.
+            const name = prompt.value.replace(/\s+/g, " ").trim();
+            const s = prompt.session;
+            prompt = null;
+            statusMsg = name ? "renaming…" : "clearing name…";
+            render();
+            setImmediate(async () => {
+              const res = await renameSessionFile(s.filePath, name);
+              if (res.ok) {
+                s.title = res.name || null;
+                s.mtimeMs = Date.now();
+                statusMsg = name ? `renamed → ${res.name}` : "cleared name";
+              } else {
+                statusMsg = `rename failed: ${res.error}`;
+              }
+              render();
+            });
+            return;
+          }
+          if (k === "\x7f" || k === "\b") { prompt.value = prompt.value.slice(0, -1); render(); return; }
+          if (k === "\x15") { prompt.value = ""; render(); return; } // ctrl+u
+          if (k.startsWith("\x1b")) return; // arrows and other escape sequences
+          if (!/[\x00-\x1f\x7f]/.test(k)) { prompt.value += k; render(); return; }
+        }
+        if (prompt.kind === "delete") {
+          const s = prompt.session;
+          if (k === "y" || k === "Y") {
+            prompt = null;
+            statusMsg = "deleting…";
+            render();
+            setImmediate(async () => {
+              const res = await deleteSessionFile(s.filePath);
+              if (res.ok) {
+                sessions = sessions.filter((x) => x !== s);
+                applyFilter();
+                statusMsg = `deleted${res.method === "trash" ? " (moved to trash)" : ""}: ${truncate(rowTitle(s), 50)}`;
+              } else {
+                statusMsg = `delete failed: ${res.error}`;
+              }
+              render();
+            });
+            return;
+          }
+          prompt = null;
+          statusMsg = "delete cancelled";
+          render();
+          return;
+        }
+      }
 
       // ---- filter mode: printable chars build the query; Esc/Enter exit ----
       if (filtering) {
@@ -641,6 +714,20 @@ async function runTUI(sessions) {
           const newPaneId = splitRight(mainId, s.cwd, undefined);
           statusMsg = `shell opened in ${s.cwd} (pane ${newPaneId})`;
         } catch (e) { statusMsg = `failed: ${e.message}`; }
+        render(); return;
+      }
+      if (k === "n") {
+        const s = filtered[selected]; if (!s) return;
+        if (!RENAMEABLE_AGENTS.has(s.agent)) {
+          statusMsg = `rename not supported for ${s.label} yet`;
+          render(); return;
+        }
+        prompt = { kind: "rename", session: s, value: s.title || "" };
+        render(); return;
+      }
+      if (k === "d") {
+        const s = filtered[selected]; if (!s) return;
+        prompt = { kind: "delete", session: s };
         render(); return;
       }
       if (k === "/") { filtering = true; filter = ""; applyFilter(); statusMsg = "filter: type to filter, Esc clears"; render(); return; }

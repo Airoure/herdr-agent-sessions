@@ -16,6 +16,7 @@ const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const readline = require("node:readline");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const home = os.homedir();
 const env = (k, fallback) => {
@@ -339,8 +340,9 @@ async function piTitleFromFile(filePath) {
       if (line.includes('"session_info"')) {
         try {
           const rec = JSON.parse(line);
-          if (rec && rec.type === "session_info" && typeof rec.name === "string" && rec.name.trim()) {
-            name = rec.name;
+          if (rec && rec.type === "session_info") {
+            // Last entry wins; an empty name clears it, exactly like Pi's reader.
+            name = typeof rec.name === "string" && rec.name.trim() ? rec.name : null;
           }
         } catch {}
       } else if (!firstPrompt && line.includes('"user"')) {
@@ -360,6 +362,80 @@ async function piTitleFromFile(filePath) {
     try { rl && rl.close(); } catch {}
   }
   return normalizeSessionTitle(name) || firstPrompt;
+}
+
+// ---------------------------------------------------------------------------
+// Session mutation (rename / delete)
+// ---------------------------------------------------------------------------
+// Pi keeps the display name in `session_info` entries appended to the session
+// JSONL (that is what `/name` writes; the last one wins on load). So renaming
+// from outside Pi is one appended entry whose parentId is the current tail.
+
+async function jsonlTailEntryId(filePath) {
+  const st = await fs.stat(filePath);
+  const size = Math.min(st.size, 64 * 1024);
+  if (size <= 0) return null;
+  const fh = await fs.open(filePath, "r");
+  try {
+    const buf = Buffer.alloc(size);
+    const { bytesRead } = await fh.read(buf, 0, size, st.size - size);
+    const lines = buf.subarray(0, bytesRead).toString("utf8").split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed[0] !== "{") continue;
+      try {
+        const rec = JSON.parse(trimmed);
+        if (rec && typeof rec.id === "string" && rec.id) return rec.id;
+      } catch {}
+    }
+  } finally {
+    try { await fh.close(); } catch {}
+  }
+  return null;
+}
+
+async function renameSessionFile(filePath, name) {
+  // An empty name clears the display name (Pi falls back to the first prompt).
+  const clean = String(name ?? "").replace(/[\r\n]+/g, " ").trim();
+  try {
+    const parentId = await jsonlTailEntryId(filePath);
+    const st = await fs.stat(filePath);
+    let needsNewline = false;
+    if (st.size > 0) {
+      const fh = await fs.open(filePath, "r");
+      try {
+        const b = Buffer.alloc(1);
+        await fh.read(b, 0, 1, st.size - 1);
+        needsNewline = b.toString("utf8") !== "\n";
+      } finally {
+        try { await fh.close(); } catch {}
+      }
+    }
+    const entry = {
+      type: "session_info",
+      id: Math.random().toString(16).slice(2, 10).padEnd(8, "0"),
+      parentId,
+      timestamp: new Date().toISOString(),
+      name: clean,
+    };
+    await fs.appendFile(filePath, (needsNewline ? "\n" : "") + JSON.stringify(entry) + "\n");
+    return { ok: true, name: clean };
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+}
+
+// Pi's own picker tries `trash` first and falls back to unlinking the file.
+async function deleteSessionFile(filePath) {
+  const args = filePath.startsWith("-") ? ["--", filePath] : [filePath];
+  const res = spawnSync("trash", args, { encoding: "utf8" });
+  if (res.status === 0) return { ok: true, method: "trash" };
+  try {
+    await fs.unlink(filePath);
+    return { ok: true, method: "unlink" };
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
 }
 
 function uuidFromFilename(filePath) {
@@ -559,6 +635,8 @@ module.exports = {
   AGENT_SOURCES,
   resumeArgv,
   resumeShellCommand,
+  renameSessionFile,
+  deleteSessionFile,
   findJsonField,
   readHead,
 };

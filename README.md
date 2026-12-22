@@ -92,8 +92,16 @@ By default it lists only sessions touched in the last 7 days. Set
 | `o` | open the session's folder |
 | `f` | reveal the session file |
 | `s` | open a shell in the session's folder |
+| `n` | rename the selected session (Pi: appends a `session_info` entry) |
+| `d` | delete the selected session file (asks y/N first) |
 | `r` | re-scan |
 | `q` or `Esc` | quit |
+
+Renaming clears the stored name when you submit an empty input. It is only
+wired for Pi, whose display name lives in `session_info` entries; other agents
+report `rename not supported`. Deleting uses `trash` when the command exists
+and falls back to unlinking the session file, same as Pi's own picker. Note a
+running agent may still be writing to the file it owns.
 
 ## Session discovery
 
