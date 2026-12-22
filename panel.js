@@ -483,7 +483,7 @@ async function runTUI(sessions) {
   let filter = "";
   let filtering = false;
   let filtered = sessions;
-  let workspaceOnly = false;
+  let workspaceOnly = true; // default: only sessions under the current workspace cwd (press w for all)
   let statusMsg = "";
 
   function applyFilter() {
@@ -544,6 +544,8 @@ async function runTUI(sessions) {
 
   return new Promise((resolve) => {
     function redraw() { render(); }
+    applyFilter();
+    statusMsg = workspaceOnly ? `workspace only: ${filtered.length} sessions (press w for all)` : "all sessions";
     redraw();
 
     stdin.on("data", (data) => {
